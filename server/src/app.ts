@@ -4,7 +4,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import helmet from 'helmet';
 import { z } from 'zod';
 import { clearSession, readSession, requireAuth, requireRole, setSession } from './auth.js';
-import type { BookRow, DB, LoanRow, UserRow } from './db.js';
+import type { BookRow, ChatRow, DB, LoanRow, UserRow } from './db.js';
+import { searchOpenAlex, type JournalSearch } from './journals.js';
 
 export const LOAN_DAYS = 14;
 export const MAX_OPEN_LOANS = 3;
@@ -22,6 +23,9 @@ const listQuery = z.object({
   category: z.string().trim().max(60).optional(),
   available: z.enum(['1', '0']).optional(),
 });
+const chatSchema = z.object({ body: z.string().trim().min(1).max(1000) });
+const sinceQuery = z.coerce.number().int().min(0).default(0);
+const journalQuery = z.object({ q: z.string().trim().min(2).max(120) });
 const idParam = z.coerce.number().int().positive();
 
 class HttpError extends Error {
@@ -38,7 +42,7 @@ const BOOK_SELECT = `
   LEFT JOIN (SELECT book_id, COUNT(*) AS open FROM loans WHERE returned_at IS NULL GROUP BY book_id) o
     ON o.book_id = b.id`;
 
-export function createApp(db: DB) {
+export function createApp(db: DB, searchJournals: JournalSearch = searchOpenAlex) {
   const app = express();
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(express.json({ limit: '100kb' }));
@@ -190,6 +194,59 @@ export function createApp(db: DB) {
 
   app.get('/api/users', requireAuth, requireRole('admin'), (_req, res) => {
     res.json(db.prepare('SELECT id, name, email, role FROM users ORDER BY name').all());
+  });
+
+  // ---- live chat with the librarian (every member has one thread; admins are the librarians)
+  const chatSince = (userId: number, since: number) =>
+    db
+      .prepare(
+        `SELECT c.*, u.name AS sender FROM chat_messages c JOIN users u ON u.id = c.sender_id
+         WHERE c.thread_user_id = ? AND c.id > ? ORDER BY c.id`,
+      )
+      .all(userId, since) as (ChatRow & { sender: string })[];
+  const addChat = (threadUserId: number, senderId: number, body: string) => {
+    const { lastInsertRowid } = db
+      .prepare('INSERT INTO chat_messages (thread_user_id, sender_id, body, created_at) VALUES (?, ?, ?, ?)')
+      .run(threadUserId, senderId, body, new Date().toISOString());
+    return db.prepare('SELECT * FROM chat_messages WHERE id = ?').get(lastInsertRowid) as ChatRow;
+  };
+
+  app.get('/api/chat', requireAuth, requireRole('member'), (req, res) => {
+    res.json(chatSince(req.user!.id, sinceQuery.parse(req.query.since)));
+  });
+  app.post('/api/chat', requireAuth, requireRole('member'), (req, res) => {
+    res.status(201).json(addChat(req.user!.id, req.user!.id, chatSchema.parse(req.body).body));
+  });
+  app.get('/api/chat/threads', requireAuth, requireRole('admin'), (_req, res) => {
+    res.json(
+      db
+        .prepare(
+          `SELECT u.id AS user_id, u.name, m.body AS last_body, m.created_at AS last_at, m.sender_id = u.id AS waiting
+           FROM users u JOIN chat_messages m ON m.id = (SELECT MAX(id) FROM chat_messages WHERE thread_user_id = u.id)
+           ORDER BY m.id DESC`,
+        )
+        .all()
+        .map((t) => ({ ...(t as object), waiting: (t as { waiting: number }).waiting === 1 })),
+    );
+  });
+  app.get('/api/chat/threads/:userId', requireAuth, requireRole('admin'), (req, res) => {
+    res.json(chatSince(idParam.parse(req.params.userId), sinceQuery.parse(req.query.since)));
+  });
+  app.post('/api/chat/threads/:userId', requireAuth, requireRole('admin'), (req, res) => {
+    const userId = idParam.parse(req.params.userId);
+    if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'member'").get(userId)) throw new HttpError(404, 'Member not found.');
+    res.status(201).json(addChat(userId, req.user!.id, chatSchema.parse(req.body).body));
+  });
+
+  // ---- free online journals (open access only, direct PDF link when the publisher offers one)
+  app.get('/api/journals', requireAuth, (req, res, next) => {
+    const { q } = journalQuery.parse(req.query);
+    searchJournals(q)
+      .then((items) => res.json(items))
+      .catch((err: unknown) => {
+        console.error(err);
+        next(new HttpError(502, 'The journal service is not reachable right now. Please try again.'));
+      });
   });
 
   // ---- errors

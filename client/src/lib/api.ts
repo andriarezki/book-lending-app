@@ -41,6 +41,34 @@ export interface Stats {
   topCategories: { category: string; loans: number }[];
 }
 
+export interface ChatMessage {
+  id: number;
+  thread_user_id: number;
+  sender_id: number;
+  sender: string;
+  body: string;
+  created_at: string;
+}
+
+export interface ChatThread {
+  user_id: number;
+  name: string;
+  last_body: string;
+  last_at: string;
+  waiting: boolean;
+}
+
+export interface Journal {
+  id: string;
+  title: string;
+  authors: string[];
+  year: number | null;
+  source: string | null;
+  doi: string | null;
+  pdfUrl: string | null;
+  landingUrl: string | null;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -82,6 +110,12 @@ export const api = {
   borrow: (bookId: number) => call<Loan>('POST', '/loans', { bookId }),
   returnLoan: (id: number) => call<Loan>('POST', `/loans/${id}/return`),
   stats: () => call<Stats>('GET', '/stats'),
+  chat: (since = 0, threadUserId?: number) =>
+    call<ChatMessage[]>('GET', `${threadUserId ? `/chat/threads/${threadUserId}` : '/chat'}?since=${since}`),
+  sendChat: (body: string, threadUserId?: number) =>
+    call<ChatMessage>('POST', threadUserId ? `/chat/threads/${threadUserId}` : '/chat', { body }),
+  chatThreads: () => call<ChatThread[]>('GET', '/chat/threads'),
+  journals: (q: string) => call<Journal[]>('GET', `/journals?q=${encodeURIComponent(q)}`),
   users: () => call<(User & { email: string })[]>('GET', '/users'),
 };
 

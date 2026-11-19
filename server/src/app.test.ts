@@ -85,3 +85,46 @@ describe('dashboard', () => {
     expect(stats.overdue).toBe(1);
   });
 });
+
+describe('live chat', () => {
+  it('lets a member talk to the librarian and keeps threads private', async () => {
+    const sari = await login('sari@demo.local');
+    const rina = await login('rina@demo.local');
+    const admin = await login('admin@demo.local');
+    await sari.post('/api/chat').send({ body: 'Do you have more copies of Moby Dick?' }).expect(201);
+    await sari.post('/api/chat').send({ body: '   ' }).expect(400);
+    const threads = (await admin.get('/api/chat/threads').expect(200)).body;
+    expect(threads).toHaveLength(1);
+    expect(threads[0].waiting).toBe(true);
+    await admin.post(`/api/chat/threads/${threads[0].user_id}`).send({ body: 'Yes, 2 copies are back on Monday.' }).expect(201);
+    const msgs = (await sari.get('/api/chat').expect(200)).body;
+    expect(msgs.map((m: { body: string }) => m.body)).toHaveLength(2);
+    expect((await sari.get(`/api/chat?since=${msgs[0].id}`)).body).toHaveLength(1);
+    expect((await rina.get('/api/chat').expect(200)).body).toHaveLength(0);
+    await rina.get('/api/chat/threads').expect(403);
+  });
+});
+
+describe('journals', () => {
+  it('returns open-access results from the search service', async () => {
+    const db = openDb(':memory:');
+    seed(db, 'pw');
+    const fake = createApp(db, async (q) => [
+      { id: 'W1', title: `About ${q}`, authors: ['A. Author'], year: 2023, source: 'Open Journal', doi: null, pdfUrl: 'https://x.test/a.pdf', landingUrl: null },
+    ]);
+    const agent = request.agent(fake);
+    await agent.post('/api/auth/login').send({ email: 'sari@demo.local', password: 'pw' }).expect(200);
+    const res = await agent.get('/api/journals?q=soil').expect(200);
+    expect(res.body[0].pdfUrl).toMatch(/\.pdf$/);
+    await agent.get('/api/journals?q=a').expect(400);
+  });
+  it('reports 502 when the service is down and needs sign-in', async () => {
+    const db = openDb(':memory:');
+    seed(db, 'pw');
+    const down = createApp(db, async () => { throw new Error('boom'); });
+    await request(down).get('/api/journals?q=soil').expect(401);
+    const agent = request.agent(down);
+    await agent.post('/api/auth/login').send({ email: 'sari@demo.local', password: 'pw' }).expect(200);
+    await agent.get('/api/journals?q=soil').expect(502);
+  });
+});

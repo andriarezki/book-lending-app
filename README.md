@@ -14,11 +14,15 @@ Built as a full-stack TypeScript project: **React** on the front end, an **Expre
 - **Catalogue**: search by title or author, filter by category, show available copies only
 - **Lending rules** enforced on the server: stock per title, max 3 open loans per member, no duplicate loans, 14-day due date, overdue tracking
 - **Admin dashboard**: totals, overdue count, loans per month and most borrowed categories
+- **Live chat with the librarian**: members write from their own page, librarians (admins) see every conversation, with unanswered ones flagged; messages refresh every 3 seconds and threads stay private
+- **Free online journals**: search open-access articles (OpenAlex) from inside the app; every result is free to read, with a direct PDF download when the publisher offers one
 - **Book management**: add, edit and delete books with validation (you cannot delete a book that is on loan, or cut copies below what is lent out)
 
 | Catalogue | Borrowing as a member |
 |---|---|
 | ![Catalogue](docs/screenshots/catalogue.png) | ![Member borrowing](docs/screenshots/member-borrow.png) |
+| **Free journals** | **Chat with the librarian** |
+| ![Free journals](docs/screenshots/journals.png) | ![Chat](docs/screenshots/chat.png) |
 | **Loans** | **Add book** |
 | ![Loans](docs/screenshots/loans.png) | ![Add book](docs/screenshots/add-book.png) |
 
@@ -72,6 +76,10 @@ All endpoints are under `/api` and return JSON. Errors look like `{ "error": "me
 | GET | `/loans` | signed in | Own loans (admins: all loans) |
 | POST | `/loans` | signed in | Borrow `{ bookId }` |
 | POST | `/loans/:id/return` | owner or admin | Return a book |
+| GET / POST | `/chat?since=` | member | Own conversation with the librarian |
+| GET | `/chat/threads` | admin | All conversations, unanswered first |
+| GET / POST | `/chat/threads/:userId` | admin | Read or answer one member |
+| GET | `/journals?q=` | signed in | Open-access journal search (OpenAlex), PDF link when available |
 | GET | `/stats` | admin | Dashboard numbers |
 | GET | `/users` | admin | Member list |
 
